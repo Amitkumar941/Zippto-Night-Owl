@@ -1,333 +1,158 @@
-import requests
 import streamlit as st
-import duckdb
 import pandas as pd
 import plotly.express as px
+import requests
+from pathlib import Path
 
-st.set_page_config(
-    page_title="Zippto Night Owl",
-    page_icon="🌙",
-    layout="wide"
-)
+st.set_page_config(page_title="Zippto Night Owl", page_icon="🌙", layout="wide")
+st.markdown("""<style>
+.block-container {padding-top: 2rem}
+[data-testid="stMetric"] {border: 1px solid #64748b; border-radius: 12px; padding: 16px}
+</style>""", unsafe_allow_html=True)
 
-# Dashboard styling
-st.markdown("""
-<style>
-[data-testid="stMetric"] {
-    background: #172338;
-    border: 1px solid #334155;
-    padding: 18px;
-    border-radius: 12px;
-    color: white;
-}
-.block-container {
-    padding-top: 2rem;
-}
-</style>
-""", unsafe_allow_html=True)
-
-
-# Load data
 @st.cache_data
-def load_data(sql):
-    with duckdb.connect("zippto.duckdb", read_only=True) as con:
-        return con.execute(sql).df()
+def load(name):
+    return pd.read_csv(Path("reports") / name)
 
-
-orders = load_data("SELECT * FROM order_economics")
-stores = load_data("SELECT * FROM store_night_economics")
-
-orders["date"] = pd.to_datetime(orders["date"])
-stores["night_date"] = pd.to_datetime(stores["night_date"])
-
-
-# Sidebar filters
-st.sidebar.title("🌙 Zippto Analytics")
-
-city = st.sidebar.selectbox(
-    "Select City",
-    ["All Cities"] + sorted(orders["city"].unique())
-)
-
-dates = st.sidebar.date_input(
-    "Date Range",
-    (orders["date"].min().date(), orders["date"].max().date())
-)
-
-if len(dates) != 2:
+if not Path("reports/dashboard_kpis.csv").exists():
+    st.error("Run python build_dashboard_data.py locally and upload the resulting aggregate reports.")
     st.stop()
 
-start, end = pd.to_datetime(list(dates))
+kpis = load("dashboard_kpis.csv")
+st.sidebar.title("🌙 Night Owl")
+city = st.sidebar.selectbox("City", kpis.city_filter.unique())
+band = st.sidebar.selectbox("Hour band", ["All", "Day", "Night"])
+week = st.sidebar.selectbox("Week", kpis.week_filter.unique())
+group = st.sidebar.selectbox("Experiment group", kpis.group_filter.unique())
+key = f"{city}|{band}|{week}|{group}"
+k = kpis[kpis.filter_key == key].iloc[0]
 
-df = orders[orders["date"].between(start, end)]
-s = stores[stores["night_date"].between(start, end)]
+def filtered(name):
+    data = load(f"dashboard_{name}.csv")
+    return data[data.filter_key == key].drop(columns="filter_key")
 
-if city != "All Cities":
-    df = df[df["city"] == city]
-    s = s[s["city"] == city]
+def rupees(x):
+    return "N/A" if pd.isna(x) else f"₹{x:,.2f}"
 
-night = df[df["hour_band"] == "Night"]
-day = df[df["hour_band"] == "Day"]
+def pct(x):
+    return "N/A" if pd.isna(x) else f"{x:.2f}%"
 
-margin = s["contribution_margin"].sum()
+def show(fig):
+    st.plotly_chart(fig, use_container_width=True)
 
-st.sidebar.caption("Developed by Amit Kumar")
-
-st.title("🌙 Zippto Night Owl")
-st.caption("Business Intelligence & Profitability Dashboard")
-
-overview, operations, economics, experiment, quality, forecasting, ai = st.tabs([
-    "Overview",
-    "Operations",
-    "Unit Economics",
-    "A/B Experiment",
-    "Data Quality",
-    "Forecast",
-    "Ask AI"
+st.title("Zippto Night Owl")
+st.caption("28 Sep – 22 Nov 2026 • Business intelligence & profitability • Amit Kumar")
+overview, operations, economics, experiment, quality, forecast, ai = st.tabs([
+    "Overview", "Operations", "Unit Economics", "A/B Experiment",
+    "Data Quality", "Forecast", "Ask AI"
 ])
 
-
-# 1. Executive Overview
 with overview:
-
     a, b, c, d = st.columns(4)
-
-    a.metric("Delivered Orders", f"{len(df):,}")
-    b.metric("Net GMV", f"₹{df['net_gmv'].sum()/1e7:.2f} Cr")
-    c.metric("Night Share", f"{len(night)/max(len(df), 1)*100:.2f}%")
-    d.metric("Night Contribution", f"₹{margin/1e5:.2f} L")
-
-    weekly = df.groupby(["week", "hour_band"]).size().reset_index(name="Orders")
-
+    a.metric("Orders", f"{int(k.orders):,}")
+    b.metric("Gross GMV", f"₹{k.gmv/1e7:.2f} Cr")
+    c.metric("Net GMV", f"₹{k.net_gmv/1e7:.2f} Cr")
+    d.metric("Contribution", f"₹{k.contribution/1e5:.2f} L")
+    a, b, c, d = st.columns(4)
+    a.metric("AOV", rupees(k.aov))
+    b.metric("On-time delivery", pct(k.on_time_pct))
+    c.metric("Margin / order", rupees(k.margin_per_order))
+    d.metric("Repeat rate", pct(k.repeat_pct))
+    st.caption("Repeat rate: customers with 2+ orders in the selected scope. Select Night for the night repeat rate.")
     left, right = st.columns(2)
+    with left:
+        show(px.line(filtered("weekly"), x="week", y="orders", color="hour_band",
+                     markers=True, title="Weekly order trend"))
+    with right:
+        show(px.bar(filtered("city"), x="city", y="net_gmv", title="Net GMV by city", color="city"))
+    if k.contribution < 0:
+        st.warning("The selected operations are loss-making under the supplied cost model.")
 
-    left.plotly_chart(px.line(
-        weekly, x="week", y="Orders",
-        color="hour_band", markers=True,
-        title="Weekly Order Trend"
-    ))
-
-    revenue = df.groupby("city", as_index=False)["net_gmv"].sum()
-
-    right.plotly_chart(px.bar(
-        revenue, x="city", y="net_gmv",
-        color="city", title="City Net GMV"
-    ))
-
-
-# 2. Operations
 with operations:
+    hourly = filtered("hourly")
+    heat = hourly.pivot_table(index="city", columns="hour", values="orders", aggfunc="sum", fill_value=0)
+    if not heat.empty:
+        show(px.imshow(heat.reindex(columns=range(24), fill_value=0), aspect="auto",
+                       color_continuous_scale="Viridis", title="Hourly demand by city (IST)"))
+    st.subheader("Orders by hour band")
+    st.dataframe(filtered("band").round(2), hide_index=True)
 
-    heatmap = pd.crosstab(df["city"], df["hour"])
-
-    st.plotly_chart(px.imshow(
-        heatmap, aspect="auto",
-        color_continuous_scale="Viridis",
-        title="Hourly Order Demand"
-    ))
-
-    performance = df.groupby("hour_band").agg(
-        Orders=("order_id", "count"),
-        AOV=("gmv", "mean"),
-        On_Time=("on_time", "mean")
-    ).reset_index()
-
-    performance["On_Time"] *= 100
-
-    left, right = st.columns(2)
-
-    left.plotly_chart(px.bar(
-        performance, x="hour_band", y="AOV",
-        color="hour_band", title="Average Order Value"
-    ))
-
-    right.plotly_chart(px.bar(
-        performance, x="hour_band", y="On_Time",
-        color="hour_band", title="On-Time Delivery (%)"
-    ))
-
-
-# 3. Unit Economics
 with economics:
-
+    city_data = filtered("city")
+    store = filtered("store")
     a, b, c = st.columns(3)
+    a.metric("Store cost", rupees(k.store_cost))
+    b.metric("Contribution", rupees(k.contribution))
+    c.metric("Margin / order", rupees(k.margin_per_order))
+    show(px.bar(city_data, x="city", y="margin_per_order", title="Contribution per order by city",
+                color="margin_per_order", color_continuous_scale="RdYlGn", color_continuous_midpoint=0))
+    st.subheader("City and store drill-down")
+    store_city = st.selectbox("Drill down by city", ["All"] + sorted(store.city.unique().tolist()))
+    if store_city != "All":
+        store = store[store.city == store_city]
+    show(px.bar(store, x="store_id", y="contribution", color="city", title="Store contribution"))
+    st.dataframe(store.round(2), hide_index=True)
+    st.caption("Fixed night costs include every enabled store-night. For experiment group filters, shared costs are allocated by store-night order share (assignment share for zero-order nights).")
 
-    a.metric("Night Revenue", f"₹{night['net_revenue'].sum():,.0f}")
-    b.metric("Store Cost", f"₹{s['store_cost'].sum():,.0f}")
-    c.metric("Contribution", f"₹{margin:,.0f}")
-
-    city_margin = s.groupby("city", as_index=False).agg(
-        Orders=("night_orders", "sum"),
-        Margin=("contribution_margin", "sum")
-    )
-
-    city_margin["Margin per Order"] = (
-        city_margin["Margin"]
-        / city_margin["Orders"].replace(0, float("nan"))
-    )
-
-    st.plotly_chart(px.bar(
-        city_margin, x="city", y="Margin per Order",
-        color="Margin per Order",
-        title="Night Profitability by City"
-    ))
-
-    st.subheader("Store-Level Performance")
-
-    store_summary = s.groupby("store_id").agg(
-        Orders=("night_orders", "sum"),
-        Contribution=("contribution_margin", "sum")
-    )
-
-    st.dataframe(store_summary.round(2))
-
-    if margin < 0:
-        st.warning("Night operations are loss-making in the selected period.")
-
-
-# 4. A/B Experiment
 with experiment:
-
-    st.caption("Full experiment results — unaffected by sidebar filters.")
-
-    result = pd.read_csv("reports/experiment_results.csv").iloc[0]
-    finance = pd.read_csv("reports/experiment_financials.csv")
-
+    st.caption("Full experiment population; sidebar filters do not change this statistical study.")
+    result = load("experiment_results.csv").iloc[0]
+    finance = load("experiment_financials.csv")
     a, b, c = st.columns(3)
+    a.metric("Night order lift", pct(result.relative_lift_pct))
+    b.metric("p-value", f"{result.p_value:.2e}")
+    c.metric("Incremental orders", f"{result.estimated_incremental_orders:,.0f}")
+    st.write(f"95% confidence interval: {result.ci_lower:.4f} to {result.ci_upper:.4f} extra night orders per assigned user.")
+    show(px.bar(finance, x="experiment_group", y="contribution_per_user",
+                color="experiment_group", title="Night contribution per assigned user"))
+    show(px.line(load("novelty_effect.csv"), x="week_start", y="lift_pct", markers=True,
+                 title="Weekly experiment lift (%)"))
+    st.warning("Demand increased, but contribution fell. Weekly lift diminished substantially, consistent with a possible novelty effect.")
+    st.subheader("Daytime effects")
+    st.dataframe(load("cannibalization_results.csv"), hide_index=True)
+    st.dataframe(load("customer_behaviour.csv"), hide_index=True)
 
-    a.metric("Order Lift", f"{result['relative_lift_pct']:.2f}%")
-    b.metric("P-value", f"{result['p_value']:.2e}")
-    c.metric("Incremental Orders",
-             f"{result['estimated_incremental_orders']:,.0f}")
-
-    st.plotly_chart(px.bar(
-        finance,
-        x="experiment_group",
-        y="contribution_per_user",
-        color="experiment_group",
-        title="Contribution per Assigned User"
-    ))
-
-    st.dataframe(finance.round(2), hide_index=True)
-
-    st.warning(
-        "Free delivery increases demand but reduces contribution."
-    )
-
-
-# 5. Data Quality
 with quality:
-
-    st.caption("Full dataset cleaning audit.")
-
-    audit = pd.read_csv("reports/data_quality_audit.csv")
-
+    st.caption("Full source dataset audit, independent of sidebar filters.")
+    audit = load("data_quality_audit.csv")
     st.dataframe(audit, hide_index=True)
+    st.download_button("Download audit", audit.to_csv(index=False), "data_quality_audit.csv", "text/csv")
+    answers = load("business_answers.csv")
+    st.download_button("Download 12 answers and SQL", answers.to_csv(index=False), "business_answers.csv", "text/csv")
 
-    st.download_button(
-        "Download Audit Report",
-        audit.to_csv(index=False),
-        "data_quality_audit.csv",
-        "text/csv"
-    )
-    # 6. Demand Forecast
-with forecasting:
-
-    st.subheader("Four-Week Night Demand Forecast")
-
-    actual = pd.read_csv("reports/historical_demand.csv")
-    future = pd.read_csv("reports/demand_forecast.csv")
-
+with forecast:
+    st.caption("Forecast from the dataset cutoff; only the city filter applies.")
+    actual = load("historical_demand.csv")
+    future = load("demand_forecast.csv")
     actual["Total"] = actual.drop(columns="week_start").sum(axis=1)
-
-    selected = "Total" if city == "All Cities" else city
-
-    col1, col2 = st.columns(2)
-
-    col1.metric(
-        "Weekly Forecast",
-        f"{future[selected].mean():,.0f}"
-    )
-
-    col2.metric(
-        "Four-Week Forecast",
-        f"{future[selected].sum():,.0f}"
-    )
-
-    actual["Type"] = "Actual"
-    future["Type"] = "Forecast"
-
-    combined = pd.concat([actual, future])
-
-    fig = px.line(
-        combined,
-        x="week_start",
-        y=selected,
-        color="Type",
-        markers=True,
-        title="Historical vs Forecast Demand"
-    )
-
-    st.plotly_chart(fig)
-
+    target = "Total" if city == "All" else city
+    st.metric("Four-week forecast", f"{future[target].sum():,.0f}")
+    show(px.line(pd.concat([actual.assign(Type="Actual"), future.assign(Type="Forecast")]),
+                 x="week_start", y=target, color="Type", markers=True,
+                 title="Historical and forecast night demand"))
+    st.caption("Four-week moving average; holdout WAPE 2.81%. Limited history; no holiday or promotion adjustment.")
     st.dataframe(future, hide_index=True)
 
-    st.caption(
-        "Four-week moving average forecast from the dataset cutoff. "
-        "City filter applies, but date filter does not."
-    )
-    # 7. AI Assistant
 with ai:
-
-    st.subheader("🤖 Ask Your Data")
-
-    question = st.text_input("Ask a business question")
-
+    st.subheader("Ask the data")
+    st.caption("The assistant receives only verified, aggregated SQL results. Check every answer against the evidence.")
+    question = st.text_input("Business question", placeholder="Which city has the worst night margin?")
     if st.button("Ask AI") and question.strip():
-
+        answers = load("business_answers.csv")
+        context = "\n".join(f"Q{r.Question}: {r.Answer}" for r in answers.itertuples())
         try:
-            with open("sql/business_questions.sql") as file:
-                queries = file.read().split(";")
-
-            context = ""
-
-            for i, sql in enumerate(queries, 1):
-                if sql.strip():
-                    context += f"\nQ{i}:\n"
-                    context += load_data(sql).to_string(index=False)
-
-            prompt = f"""
-            Answer using only the verified results below.
-            Explain in simple English. Do not invent numbers.
-
-            Data: {context}
-            Question: {question}
-            """
-
-            with st.spinner("Analyzing data..."):
-
+            with st.spinner("Analyzing..."):
                 response = requests.post(
                     "https://openrouter.ai/api/v1/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {st.secrets['OPENROUTER_API_KEY']}"
-                    },
-                    json={
-                        "model": "openrouter/free",
-                        "messages": [
-                            {"role": "user", "content": prompt}
-                        ]
-                    },
-                    timeout=45
+                    headers={"Authorization": f"Bearer {st.secrets['OPENROUTER_API_KEY']}"},
+                    json={"model": "openrouter/free", "messages": [
+                        {"role": "system", "content": "Answer only from provided verified results. Use simple English, cite question numbers, and acknowledge missing information."},
+                        {"role": "user", "content": context + "\nQuestion: " + question}
+                    ]}, timeout=45
                 )
-
                 response.raise_for_status()
-
-                st.write(
-                    response.json()["choices"][0]["message"]["content"]
-                )
-
-                with st.expander("Verified SQL results"):
-                    st.text(context)
-
+                st.write(response.json()["choices"][0]["message"]["content"])
         except Exception:
-            st.error("Unable to generate answer. Check API key and connection.")
+            st.error("AI service unavailable. Verified answers remain available below.")
+        with st.expander("Verified SQL evidence"):
+            st.text(context)

@@ -55,6 +55,15 @@ WAPE of 2.81%.
 The forecast assumes stable demand and does not account
 for holidays or future promotional changes.
 
+## Business Risks
+
+- The free-delivery lift declined from 36.57% in the first
+  week to approximately zero in the final week.
+- The decline in treatment effect was statistically significant,
+  suggesting a possible novelty effect.
+- The eight-week history limits long-term forecasting reliability.
+- Expansion without sufficient demand could increase operating losses.
+
 ## Conclusion
 
 Night delivery has demonstrated customer demand, but
