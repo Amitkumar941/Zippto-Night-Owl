@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.streamlit/secrets.toml
+.env
+*.pyc
+data/
+*.duckdb
+*.duckdb.wal
+reports/experiment_user_metrics.csv

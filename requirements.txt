@@ -1,0 +1,7 @@
+pandas
+numpy
+duckdb
+scipy
+plotly
+streamlit
+requests

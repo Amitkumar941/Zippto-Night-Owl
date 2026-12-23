@@ -1,0 +1,26 @@
+Metric,Value
+Original raw rows,340249.0
+Exact duplicates removed,1133.0
+Rows after exact deduplication,339116.0
+Raw test rows,917.0
+Test rows removed,911.0
+Rows after test removal,338205.0
+City names before cleaning,13.0
+City names corrected,102007.0
+City names after cleaning,4.0
+Raw UTC rows,102224.0
+UTC rows converted,101790.0
+Logical duplicates removed,2558.0
+Total duplicates removed,3691.0
+Cleaned cancelled records,8661.0
+Cleaned refund records,10005.0
+Unmatched refunds,0.0
+Final delivered orders,316981.0
+Orders with refunds,10005.0
+Missing IST timestamps,0.0
+Missing delivery minutes,0.0
+Remaining duplicate delivered IDs,0.0
+Total GMV,179631206.2
+Total refunds,3374553.45
+Total net GMV,176256652.75
+Refund reconciliation difference,0.0
